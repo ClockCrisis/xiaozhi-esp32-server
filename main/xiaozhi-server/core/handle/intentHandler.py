@@ -1,6 +1,7 @@
 import json
 import uuid
 import asyncio
+import time
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -17,6 +18,19 @@ TAG = __name__
 
 
 async def handle_user_intent(conn: "ConnectionHandler", text):
+    """统计意图预处理、识别和结果分发的端到端耗时。"""
+    intent_started_at = time.monotonic()
+    try:
+        return await _handle_user_intent(conn, text)
+    finally:
+        conn.logger.bind(tag=TAG).info(
+            f"【性能】Intent处理耗时: "
+            f"{time.monotonic() - intent_started_at:.3f}s, "
+            f"mode={conn.intent_type}, session_id={conn.session_id}"
+        )
+
+
+async def _handle_user_intent(conn: "ConnectionHandler", text):
     # 预处理输入文本，处理可能的JSON格式
     try:
         if text.strip().startswith("{") and text.strip().endswith("}"):

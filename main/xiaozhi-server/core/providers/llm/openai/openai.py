@@ -1,5 +1,6 @@
 import httpx
 import openai
+import time
 from openai.types import CompletionUsage
 from config.logger import setup_logging
 from core.utils.util import check_model_key
@@ -19,6 +20,11 @@ class LLMProvider(LLMProviderBase):
             self.base_url = config.get("url")
         timeout = config.get("timeout", 300)
         self.timeout = int(timeout) if timeout else 300
+        # Qwen3 系列默认可能开启推理；允许按 Provider 配置关闭隐藏思考。
+        enable_thinking = config.get("enable_thinking")
+        if isinstance(enable_thinking, str):
+            enable_thinking = enable_thinking.lower() in ("true", "1", "yes")
+        self.enable_thinking = enable_thinking
 
         param_defaults = {
             "max_tokens": int,
@@ -76,10 +82,29 @@ class LLMProvider(LLMProviderBase):
             if value is not None:
                 request_params[key] = value
 
+        # extra_body 会原样传给 OpenAI 兼容服务的聊天模板参数。
+        if self.enable_thinking is not None:
+            request_params["extra_body"] = {
+                "chat_template_kwargs": {
+                    "enable_thinking": self.enable_thinking,
+                }
+            }
+
+        request_started_at = time.monotonic()
         responses = self.client.chat.completions.create(**request_params)
 
         is_active = True
+        first_chunk_logged = False
         for chunk in responses:
+            # 原始首块包含 reasoning 等非正文数据，用于区分服务延迟和隐藏思考延迟。
+            if not first_chunk_logged:
+                logger.bind(tag=TAG).info(
+                    f"【性能】LLM原始首块耗时: "
+                    f"{time.monotonic() - request_started_at:.3f}s, "
+                    f"provider=openai, model={self.model_name}, "
+                    f"session_id={session_id}"
+                )
+                first_chunk_logged = True
             try:
                 delta = chunk.choices[0].delta if getattr(chunk, "choices", None) else None
                 content = getattr(delta, "content", "") if delta else ""
@@ -116,9 +141,28 @@ class LLMProvider(LLMProviderBase):
             if value is not None:
                 request_params[key] = value
 
+        # function calling 路径也必须使用相同的 thinking 配置。
+        if self.enable_thinking is not None:
+            request_params["extra_body"] = {
+                "chat_template_kwargs": {
+                    "enable_thinking": self.enable_thinking,
+                }
+            }
+
+        request_started_at = time.monotonic()
         stream = self.client.chat.completions.create(**request_params)
 
+        first_chunk_logged = False
         for chunk in stream:
+            # 此指标只表示服务开始返回数据，不保证已有可朗读的正文。
+            if not first_chunk_logged:
+                logger.bind(tag=TAG).info(
+                    f"【性能】LLM原始首块耗时: "
+                    f"{time.monotonic() - request_started_at:.3f}s, "
+                    f"provider=openai, model={self.model_name}, "
+                    f"session_id={session_id}"
+                )
+                first_chunk_logged = True
             if getattr(chunk, "choices", None):
                 delta = chunk.choices[0].delta
                 content = getattr(delta, "content", "")

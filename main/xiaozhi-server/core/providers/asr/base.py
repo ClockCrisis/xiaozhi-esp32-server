@@ -159,9 +159,13 @@ class ASRProviderBase(ABC):
                 enhanced_text = self._build_enhanced_text(raw_text, speaker_name)
                 content_for_length_check = raw_text
 
-            # 性能监控
+            # 完整耗时包含音频准备、ASR、声纹识别和结果后处理。
             total_time = time.monotonic() - total_start_time
-            logger.bind(tag=TAG).debug(f"总处理耗时: {total_time:.3f}s")
+            logger.bind(tag=TAG).info(
+                f"【性能】ASR完整处理耗时: {total_time:.3f}s, "
+                f"provider={type(self).__module__.rsplit('.', 1)[-1]}, "
+                f"session_id={conn.session_id}"
+            )
 
             # 检查文本长度
             text_len, _ = remove_punctuation_and_length(content_for_length_check)
@@ -272,6 +276,8 @@ class ASRProviderBase(ABC):
     async def speech_to_text_wrapper(
         self, opus_data: List[bytes], session_id: str, audio_format="opus"
     ) -> Tuple[Optional[str], Optional[str]]:
+        # 服务调用口径包含输入文件准备和 Provider 识别，但不包含后续聊天流程。
+        asr_started_at = time.monotonic()
         file_path = None
         temp_path = None
         try:
@@ -314,6 +320,13 @@ class ASRProviderBase(ABC):
             logger.bind(tag=TAG).error(f"语音识别失败: {e}")
             return None, None
         finally:
+            # finally 保证 Provider 异常或文件操作失败时仍能看到耗时。
+            logger.bind(tag=TAG).info(
+                f"【性能】ASR服务调用耗时: "
+                f"{time.monotonic() - asr_started_at:.3f}s, "
+                f"provider={type(self).__module__.rsplit('.', 1)[-1]}, "
+                f"session_id={session_id}"
+            )
             try:
                 if temp_path and os.path.exists(temp_path):
                     os.unlink(temp_path)

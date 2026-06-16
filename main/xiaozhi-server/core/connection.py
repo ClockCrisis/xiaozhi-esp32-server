@@ -850,6 +850,10 @@ class ConnectionHandler:
         ):
             functions = self.func_handler.get_functions()
         response_message = []
+        # LLM 计时从实际发起模型请求开始，不包含前面的记忆查询耗时。
+        llm_started_at = None
+        llm_first_response_logged = False
+        llm_provider = type(self.llm).__module__.rsplit(".", 1)[-1]
 
         try:
             # 使用带记忆的对话
@@ -861,6 +865,7 @@ class ConnectionHandler:
                 )
                 memory_str = future.result()
 
+            llm_started_at = time.monotonic()
             if self.intent_type == "function_call" and functions is not None:
                 # 使用支持functions的streaming接口
                 llm_responses = self.llm.response_with_functions(
@@ -879,6 +884,13 @@ class ConnectionHandler:
                 )
         except Exception as e:
             self.logger.bind(tag=TAG).error(f"LLM 处理出错 {query}: {e}")
+            if llm_started_at is not None:
+                self.logger.bind(tag=TAG).info(
+                    f"【性能】LLM调用耗时: "
+                    f"{time.monotonic() - llm_started_at:.3f}s, "
+                    f"provider={llm_provider}, depth={depth}, status=error, "
+                    f"session_id={self.session_id}"
+                )
             return None
 
         # 处理流式响应
@@ -888,9 +900,19 @@ class ConnectionHandler:
         content_arguments = ""
         self.client_abort = False
         emotion_flag = True
+        llm_stream_error = None
 
         try:
             for response in llm_responses:
+                # Provider 第一次产出可消费结果时记录首响应，反映用户等待模型开口的时间。
+                if not llm_first_response_logged and llm_started_at is not None:
+                    self.logger.bind(tag=TAG).info(
+                        f"【性能】LLM首响应耗时: "
+                        f"{time.monotonic() - llm_started_at:.3f}s, "
+                        f"provider={llm_provider}, depth={depth}, "
+                        f"session_id={self.session_id}"
+                    )
+                    llm_first_response_logged = True
                 if self.client_abort:
                     break
                 if self.intent_type == "function_call" and functions is not None:
@@ -931,6 +953,7 @@ class ConnectionHandler:
                             )
                         )
         except Exception as e:
+            llm_stream_error = e
             self.logger.bind(tag=TAG).error(f"LLM stream processing error: {e}")
             self.tts.tts_text_queue.put(
                 TTSMessageDTO(
@@ -949,6 +972,18 @@ class ConnectionHandler:
                     )
                 )
             return
+        finally:
+            # 无论正常完成、异常或客户端中断，都记录本次流消费的完整耗时。
+            if llm_started_at is not None:
+                status = "error" if llm_stream_error is not None else "success"
+                if self.client_abort:
+                    status = "aborted"
+                self.logger.bind(tag=TAG).info(
+                    f"【性能】LLM流式处理总耗时: "
+                    f"{time.monotonic() - llm_started_at:.3f}s, "
+                    f"provider={llm_provider}, depth={depth}, status={status}, "
+                    f"session_id={self.session_id}"
+                )
 
         # 处理function call
         if tool_call_flag:
@@ -1255,6 +1290,10 @@ class ConnectionHandler:
                         q.get_nowait()
                     except queue.Empty:
                         break
+
+            # 队列被打断或清空后移除旧计时，避免下一轮音频错误匹配到上一轮文本。
+            if hasattr(self.tts, "clear_performance_timings"):
+                self.tts.clear_performance_timings()
 
             # 重置音频流控器（取消后台任务并清空队列）
             if hasattr(self, "audio_rate_controller") and self.audio_rate_controller:

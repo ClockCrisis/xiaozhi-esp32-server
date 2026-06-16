@@ -1,5 +1,6 @@
 import json
 import copy
+import time
 from aiohttp import web
 from config.logger import setup_logging
 from core.api.base_handler import BaseHandler
@@ -127,7 +128,16 @@ class VisionHandler(BaseHandler):
                 vllm_type, current_config["VLLM"][select_vllm_module]
             )
 
-            result = vllm.response(question, image_base64)
+            # VLLM 为同步调用，使用 finally 覆盖成功和异常两种返回路径。
+            vllm_started_at = time.monotonic()
+            try:
+                result = vllm.response(question, image_base64)
+            finally:
+                self.logger.bind(tag=TAG).info(
+                    f"【性能】VLLM处理耗时: "
+                    f"{time.monotonic() - vllm_started_at:.3f}s, "
+                    f"provider={vllm_type}, device_id={device_id}"
+                )
 
             return_json = {
                 "success": True,

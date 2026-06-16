@@ -141,7 +141,11 @@ class TTSProvider(TTSProviderBase):
                                 f"开始发送TTS文本: {message.content_detail}"
                             )
                             future = asyncio.run_coroutine_threadsafe(
-                                self.text_to_speak(message.content_detail, None),
+                                self.text_to_speak_with_timing(
+                                    message.content_detail,
+                                    None,
+                                    deferred_audio=True,
+                                ),
                                 loop=self.conn.loop,
                             )
                             future.result()

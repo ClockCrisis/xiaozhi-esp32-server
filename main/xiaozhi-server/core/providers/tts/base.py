@@ -5,8 +5,10 @@ import queue
 import asyncio
 import threading
 import traceback
+import time
 
 from core.utils import p3
+from collections import deque
 from datetime import datetime
 from core.utils import textUtils
 from typing import Callable, Any
@@ -40,6 +42,10 @@ class TTSProviderBase(ABC):
         self.tts_audio_queue = queue.Queue()
         self.tts_audio_first_sentence = True
         self.before_stop_play_files = []
+        # TTS 请求在线程中产生、音频在回调线程中到达，需要锁保护跨线程关联队列。
+        self._tts_timing_lock = threading.Lock()
+        self._tts_pending_timings = deque()
+        self._tts_timing_sequence = 0
 
         self.tts_text_buff = []
         self.punctuations = (
@@ -77,8 +83,82 @@ class TTSProviderBase(ABC):
         )
 
     def handle_opus(self, opus_data: bytes):
+        # 第一个有效 Opus 包到达时，完成最早一条待处理 TTS 请求的首包计时。
+        timing = None
+        if opus_data:
+            with self._tts_timing_lock:
+                if self._tts_pending_timings:
+                    timing = self._tts_pending_timings.popleft()
+        if timing is not None:
+            logger.bind(tag=TAG).info(
+                f"【性能】TTS首音频包耗时: "
+                f"{time.monotonic() - timing['started_at']:.3f}s, "
+                f"provider={timing['provider']}, text={timing['text']!r}, "
+                f"session_id={timing['session_id']}"
+            )
         logger.bind(tag=TAG).debug(f"推送数据到队列里面帧数～～ {len(opus_data)}")
         self.tts_audio_queue.put((SentenceType.MIDDLE, opus_data, None))
+
+    def _remove_tts_timing(self, timing):
+        """移除未产生音频的请求，防止其占用后续音频的计时记录。"""
+        with self._tts_timing_lock:
+            try:
+                self._tts_pending_timings.remove(timing)
+                return True
+            except ValueError:
+                return False
+
+    def clear_performance_timings(self):
+        """在中断或清空播放队列时丢弃所有未完成的 TTS 计时。"""
+        with self._tts_timing_lock:
+            self._tts_pending_timings.clear()
+
+    async def text_to_speak_with_timing(
+        self, text, output_file, deferred_audio=False
+    ):
+        """包装 Provider 调用并分别记录调用返回和首音频包耗时。
+
+        deferred_audio 用于 WebSocket TTS：发送文本后调用已经返回，但音频稍后
+        从监听线程到达，因此计时记录必须保留到 handle_opus() 消费。
+        """
+        started_at = time.monotonic()
+        provider = type(self).__module__.rsplit(".", 1)[-1]
+        session_id = getattr(self.conn, "session_id", "-")
+        text_preview = " ".join(str(text).split())[:40]
+
+        with self._tts_timing_lock:
+            self._tts_timing_sequence += 1
+            timing = {
+                "id": self._tts_timing_sequence,
+                "started_at": started_at,
+                "provider": provider,
+                "text": text_preview,
+                "session_id": session_id,
+            }
+            self._tts_pending_timings.append(timing)
+
+        status = "dispatched" if deferred_audio else "returned"
+        try:
+            result = await self.text_to_speak(text, output_file)
+            output_created = bool(output_file and os.path.exists(output_file))
+            # 同步 Provider 未返回字节或文件时，不应让无效记录等待下一句音频。
+            if not deferred_audio and not result and not output_created:
+                if self._remove_tts_timing(timing):
+                    status = "no_audio"
+                else:
+                    status = "completed"
+            return result
+        except Exception:
+            status = "error"
+            self._remove_tts_timing(timing)
+            raise
+        finally:
+            logger.bind(tag=TAG).info(
+                f"【性能】TTS调用返回耗时: "
+                f"{time.monotonic() - started_at:.3f}s, "
+                f"provider={provider}, status={status}, text={text_preview!r}, "
+                f"session_id={session_id}"
+            )
 
     def handle_audio_file(self, file_audio: bytes, text):
         self.before_stop_play_files.append((file_audio, text))
@@ -90,7 +170,9 @@ class TTSProviderBase(ABC):
             # 需要删除文件的直接转为音频数据
             while max_repeat_time > 0:
                 try:
-                    audio_bytes = asyncio.run(self.text_to_speak(text, None))
+                    audio_bytes = asyncio.run(
+                        self.text_to_speak_with_timing(text, None)
+                    )
                     if audio_bytes:
                         self.tts_audio_queue.put((SentenceType.FIRST, None, text))
                         audio_bytes_to_data_stream(
@@ -123,7 +205,9 @@ class TTSProviderBase(ABC):
             try:
                 while not os.path.exists(tmp_file) and max_repeat_time > 0:
                     try:
-                        asyncio.run(self.text_to_speak(text, tmp_file))
+                        asyncio.run(
+                            self.text_to_speak_with_timing(text, tmp_file)
+                        )
                     except Exception as e:
                         logger.bind(tag=TAG).warning(
                             f"语音生成失败{5 - max_repeat_time + 1}次: {text}，错误: {e}"
@@ -154,7 +238,9 @@ class TTSProviderBase(ABC):
             # 需要删除文件的直接转为音频数据
             while max_repeat_time > 0:
                 try:
-                    audio_bytes = asyncio.run(self.text_to_speak(text, None))
+                    audio_bytes = asyncio.run(
+                        self.text_to_speak_with_timing(text, None)
+                    )
                     if audio_bytes:
                         audio_datas = []
                         audio_bytes_to_data_stream(
@@ -186,7 +272,9 @@ class TTSProviderBase(ABC):
             try:
                 while not os.path.exists(tmp_file) and max_repeat_time > 0:
                     try:
-                        asyncio.run(self.text_to_speak(text, tmp_file))
+                        asyncio.run(
+                            self.text_to_speak_with_timing(text, tmp_file)
+                        )
                     except Exception as e:
                         logger.bind(tag=TAG).warning(
                             f"语音生成失败{5 - max_repeat_time + 1}次: {text}，错误: {e}"

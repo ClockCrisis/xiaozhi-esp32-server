@@ -37,7 +37,7 @@ server:
   udp_gateway: null
 
 prompt: |
-  你是一个哑巴, 你每次对话最多只能说3个字!!!!!!记住, 最多只能说三个字!!!!
+  你是一个哑巴, 你每次对话最多只能说10个字!!!!!!记住, 最多只能说三个字!!!!
   
 
 
@@ -83,6 +83,8 @@ LLM:
   WHZ:
     type: openai
     model_name: "qwen3.5-4b"
+    # 语音对话优先降低首响应延迟，关闭 Qwen 默认的隐藏思考阶段
+    enable_thinking: false
     # 确保此 URL 在后端服务器上可以 ping 通
     base_url: "http://10.13.1.106:7999/v1"
     api_key: "not-needed"
@@ -135,16 +137,17 @@ mcp_endpoint: ws://192.168.31.244:8004/mcp_endpoint/mcp/?token=7ekdyHMWCrs/tvdD2
 
 # 轮次触发器 - 每隔N轮对话自动调用MCP工具（支持多个独立触发器）
 auto_mcp_trigger:
+  # enabled: false
   enabled: true
   # 多个触发器示例（独立间隔）:
   triggers:
-    - interval: 1      # 每3轮调用
-      tool_name: "self_camera_take_photo"
-      tool_args: 
-        question: "图片中的人物在照片的左边还是右边?用left或者right回答我就好, 不需要其他的废话"
-    # - interval: 2        # 每5轮调用
-    #   tool_name: "self_chassis_go_back"
-    #   tool_args: {}
+    # - interval: 2      # 每3轮调用
+    #   tool_name: "self_camera_take_photo"
+    #   tool_args: 
+    #     question: "图片中的人物在照片的左边还是右边?用left或者right回答我就好, 不需要其他的废话"
+    - interval: 2        # 每5轮调用
+      tool_name: "self_chassis_go_back"
+      tool_args: {}
     # - interval: 3        # 每5轮调用
     #   tool_name: "self_chassis_turn_left"
     #   tool_args: {}
