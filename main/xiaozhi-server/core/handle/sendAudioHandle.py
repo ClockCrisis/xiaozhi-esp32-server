@@ -17,9 +17,18 @@ AUDIO_FRAME_DURATION = 60
 PRE_BUFFER_COUNT = 5
 
 
+def _preview_text(text, limit=80):
+    if text is None:
+        return None
+    text = " ".join(str(text).split())
+    if len(text) <= limit:
+        return text
+    return f"{text[:limit]}..."
+
+
 async def sendAudioMessage(conn: "ConnectionHandler", sentenceType, audios, text):
     if conn.tts.tts_audio_first_sentence:
-        conn.logger.bind(tag=TAG).info(f"发送第一段语音: {text}")
+        conn.logger.bind(tag=TAG).info(f"发送第一段语音: {_preview_text(text)}")
         conn.tts.tts_audio_first_sentence = False
         await send_tts_message(conn, "start", None)
 
@@ -41,7 +50,9 @@ async def sendAudioMessage(conn: "ConnectionHandler", sentenceType, audios, text
     await sendAudio(conn, audios)
     # 发送句子开始消息
     if sentenceType is not SentenceType.MIDDLE:
-        conn.logger.bind(tag=TAG).info(f"发送音频消息: {sentenceType}, {text}")
+        conn.logger.bind(tag=TAG).info(
+            f"发送音频消息: {sentenceType}, {_preview_text(text)}"
+        )
 
     # 发送结束消息（如果是最后一个文本）
     if sentenceType == SentenceType.LAST:

@@ -46,6 +46,8 @@ class TTSProviderBase(ABC):
         self._tts_timing_lock = threading.Lock()
         self._tts_pending_timings = deque()
         self._tts_timing_sequence = 0
+        self._tts_aggregate_logs = False
+        self._tts_session_summary = None
 
         self.tts_text_buff = []
         self.punctuations = (
@@ -82,14 +84,101 @@ class TTSProviderBase(ABC):
             f"tts-{datetime.now().date()}@{uuid.uuid4().hex}{extension}",
         )
 
+    def _provider_name(self):
+        return type(self).__module__.rsplit(".", 1)[-1]
+
+    def _begin_tts_session_summary(self, session_id=None):
+        provider = self._provider_name()
+        summary = {
+            "provider": provider,
+            "session_id": session_id or getattr(self.conn, "session_id", "-"),
+            "started_at": time.monotonic(),
+            "first_dispatch_at": None,
+            "first_audio_latency": None,
+            "fragments": 0,
+            "chars": 0,
+            "audio_packets": 0,
+            "audio_bytes": 0,
+            "dispatch_errors": 0,
+        }
+        with self._tts_timing_lock:
+            self._tts_pending_timings.clear()
+            self._tts_session_summary = summary
+        logger.bind(tag=TAG).info(
+            f"【性能】TTS会话开始: provider={provider}, "
+            f"session_id={summary['session_id']}"
+        )
+
+    def _record_tts_dispatch(self, text, status, started_at):
+        if not self._tts_aggregate_logs:
+            return
+        text_len = len(str(text or ""))
+        with self._tts_timing_lock:
+            summary = self._tts_session_summary
+            if not summary:
+                return
+            if status == "error":
+                summary["dispatch_errors"] += 1
+                return
+            if summary["first_dispatch_at"] is None:
+                summary["first_dispatch_at"] = started_at
+            summary["fragments"] += 1
+            summary["chars"] += text_len
+
+    def _record_tts_audio_packet(self, opus_size):
+        if not self._tts_aggregate_logs or not opus_size:
+            return
+        now = time.monotonic()
+        first_audio = None
+        with self._tts_timing_lock:
+            summary = self._tts_session_summary
+            if not summary:
+                return
+            summary["audio_packets"] += 1
+            summary["audio_bytes"] += opus_size
+            if summary["first_audio_latency"] is None:
+                base_time = summary["first_dispatch_at"] or summary["started_at"]
+                summary["first_audio_latency"] = now - base_time
+                first_audio = dict(summary)
+        if first_audio:
+            logger.bind(tag=TAG).info(
+                f"【性能】TTS首音频包耗时: "
+                f"{first_audio['first_audio_latency']:.3f}s, "
+                f"provider={first_audio['provider']}, "
+                f"fragments={first_audio['fragments']}, "
+                f"session_id={first_audio['session_id']}"
+            )
+
+    def _finish_tts_session_summary(self, status="success"):
+        now = time.monotonic()
+        with self._tts_timing_lock:
+            summary = self._tts_session_summary
+            if not summary:
+                return
+            self._tts_session_summary = None
+            self._tts_pending_timings.clear()
+
+        total = now - summary["started_at"]
+        first_audio = summary["first_audio_latency"]
+        first_audio_text = f"{first_audio:.3f}s" if first_audio is not None else "N/A"
+        logger.bind(tag=TAG).info(
+            f"【性能】TTS会话汇总: total={total:.3f}s, "
+            f"first_audio={first_audio_text}, fragments={summary['fragments']}, "
+            f"chars={summary['chars']}, audio_packets={summary['audio_packets']}, "
+            f"audio_bytes={summary['audio_bytes']}, "
+            f"dispatch_errors={summary['dispatch_errors']}, status={status}, "
+            f"provider={summary['provider']}, session_id={summary['session_id']}"
+        )
+
     def handle_opus(self, opus_data: bytes):
         # 第一个有效 Opus 包到达时，完成最早一条待处理 TTS 请求的首包计时。
         timing = None
         if opus_data:
+            self._record_tts_audio_packet(len(opus_data))
             with self._tts_timing_lock:
                 if self._tts_pending_timings:
                     timing = self._tts_pending_timings.popleft()
-        if timing is not None:
+        if timing is not None and not self._tts_aggregate_logs:
             logger.bind(tag=TAG).info(
                 f"【性能】TTS首音频包耗时: "
                 f"{time.monotonic() - timing['started_at']:.3f}s, "
@@ -112,6 +201,7 @@ class TTSProviderBase(ABC):
         """在中断或清空播放队列时丢弃所有未完成的 TTS 计时。"""
         with self._tts_timing_lock:
             self._tts_pending_timings.clear()
+            self._tts_session_summary = None
 
     async def text_to_speak_with_timing(
         self, text, output_file, deferred_audio=False
@@ -122,7 +212,7 @@ class TTSProviderBase(ABC):
         从监听线程到达，因此计时记录必须保留到 handle_opus() 消费。
         """
         started_at = time.monotonic()
-        provider = type(self).__module__.rsplit(".", 1)[-1]
+        provider = self._provider_name()
         session_id = getattr(self.conn, "session_id", "-")
         text_preview = " ".join(str(text).split())[:40]
 
@@ -153,12 +243,21 @@ class TTSProviderBase(ABC):
             self._remove_tts_timing(timing)
             raise
         finally:
-            logger.bind(tag=TAG).info(
-                f"【性能】TTS调用返回耗时: "
-                f"{time.monotonic() - started_at:.3f}s, "
-                f"provider={provider}, status={status}, text={text_preview!r}, "
-                f"session_id={session_id}"
-            )
+            elapsed = time.monotonic() - started_at
+            if self._tts_aggregate_logs:
+                self._record_tts_dispatch(text, status, started_at)
+                logger.bind(tag=TAG).debug(
+                    f"【性能】TTS片段发送耗时: {elapsed:.3f}s, "
+                    f"provider={provider}, status={status}, "
+                    f"text={text_preview!r}, session_id={session_id}"
+                )
+            else:
+                logger.bind(tag=TAG).info(
+                    f"【性能】TTS调用返回耗时: "
+                    f"{elapsed:.3f}s, "
+                    f"provider={provider}, status={status}, text={text_preview!r}, "
+                    f"session_id={session_id}"
+                )
 
     def handle_audio_file(self, file_audio: bytes, text):
         self.before_stop_play_files.append((file_audio, text))

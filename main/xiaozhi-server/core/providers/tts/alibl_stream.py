@@ -29,6 +29,7 @@ class TTSProvider(TTSProviderBase):
         super().__init__(config, delete_audio_file)
 
         self.interface_type = InterfaceType.DUAL_STREAM
+        self._tts_aggregate_logs = True
         # 基础配置
         self.api_key = config.get("api_key")
         if not self.api_key:
@@ -232,6 +233,7 @@ class TTSProvider(TTSProviderBase):
 
             # 确保连接可用
             await self._ensure_connection()
+            self._begin_tts_session_summary(session_id)
 
             # 启动监听任务
             self._monitor_task = asyncio.create_task(self._start_monitor_tts_response())
@@ -266,6 +268,7 @@ class TTSProvider(TTSProviderBase):
             logger.bind(tag=TAG).info("会话启动请求已发送")
         except Exception as e:
             logger.bind(tag=TAG).error(f"启动会话失败: {str(e)}")
+            self._finish_tts_session_summary("start_error")
             await self.close()
             raise
 
@@ -302,11 +305,13 @@ class TTSProvider(TTSProviderBase):
 
         except Exception as e:
             logger.bind(tag=TAG).error(f"关闭会话失败: {str(e)}")
+            self._finish_tts_session_summary("finish_error")
             await self.close()
             raise
 
     async def close(self):
         """清理资源"""
+        self._finish_tts_session_summary("closed")
         # 取消监听任务
         if self._monitor_task:
             try:
@@ -331,6 +336,7 @@ class TTSProvider(TTSProviderBase):
         """监听TTS响应"""
         try:
             session_finished = False
+            summary_status = None
             while not self.conn.stop_event.is_set():
                 try:
                     msg = await self.ws.recv()
@@ -362,6 +368,8 @@ class TTSProvider(TTSProviderBase):
                             elif event == "task-finished":
                                 logger.bind(tag=TAG).debug("TTS任务完成~")
                                 self._process_before_stop_play_files()
+                                summary_status = "success"
+                                self._finish_tts_session_summary(summary_status)
                                 session_finished = True
                                 break
                             elif event == "task-failed":
@@ -370,6 +378,8 @@ class TTSProvider(TTSProviderBase):
                                 logger.bind(tag=TAG).error(
                                     f"TTS任务失败: {error_code} - {error_message}"
                                 )
+                                summary_status = "failed"
+                                self._finish_tts_session_summary(summary_status)
                                 break
                         except json.JSONDecodeError:
                             logger.bind(tag=TAG).warning("收到无效的JSON消息")
@@ -379,11 +389,13 @@ class TTSProvider(TTSProviderBase):
                         )
                 except websockets.ConnectionClosed:
                     logger.bind(tag=TAG).warning("WebSocket连接已关闭")
+                    summary_status = "closed"
                     break
                 except Exception as e:
                     logger.bind(tag=TAG).error(
                         f"处理TTS响应时出错: {e}\n{traceback.format_exc()}"
                     )
+                    summary_status = "error"
                     break
 
             # 仅在连接异常且非正常结束时才关闭连接
@@ -393,6 +405,7 @@ class TTSProvider(TTSProviderBase):
                 except:
                     pass
                 self.ws = None
+                self._finish_tts_session_summary(summary_status or "closed")
         # 监听任务退出时清理引用
         finally:
             self._monitor_task = None
