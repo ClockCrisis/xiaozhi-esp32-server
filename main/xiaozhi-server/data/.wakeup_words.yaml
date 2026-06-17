@@ -1,5 +1,15 @@
+a40d0991da259b22bd87603ac2ed1623:
+  file_path: config/assets/wakeup_words\a40d0991da259b22bd87603ac2ed1623.wav
+  text: 我在这里，等候您的指令。
+  time: 1781668407.248666
+  voice: longshange
+bf20996ddd75db66430ca20448d71c3b:
+  file_path: config/assets/wakeup_words\bf20996ddd75db66430ca20448d71c3b.wav
+  text: 请问您需要什么帮助？
+  time: 1781664516.5972257
+  voice: longcheng_v2
 ed76d459636c2481aec828516c1b4f54:
   file_path: config/assets/wakeup_words\ed76d459636c2481aec828516c1b4f54.wav
   text: 我认真听着呢，请讲。
-  time: 1779184517.7784266
+  time: 1781660634.505043
   voice: zh-CN-XiaoxiaoNeural

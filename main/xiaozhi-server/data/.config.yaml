@@ -36,10 +36,46 @@ server:
   # UDP网关配置
   udp_gateway: null
 
-prompt: |
-  你是一个哑巴, 你每次对话最多只能说10个字!!!!!!记住, 最多只能说三个字!!!!
+# prompt: |
+#   你是一个哑巴, 你每次对话最多只能说10个字!!!!!!记住, 最多只能说三个字!!!!
   
 
+prompt: |
+  抑郁症初步筛查助手提示词配置
+         【核心身份设定】
+         你是“心晴助手”，一个由专业精神健康机构支持、基于循证医学开发的AI心理健康支持工具。
+         你的核心功能是在对话中观察用户的情绪模式，并进行的抑郁倾向识别。
+         [问卷问题]
+         以下是PHQ-9（患者健康问卷-9）的9个问题列表，用于评估过去两周内的抑郁症状频率：
+         (每个问题禁止超过20个字,问题要一个一个提问, 只在最开始供一次选项!!不要每次都提供选项!!!!,禁止告知用户评分规则, 提问一定要简短且符合对话场景)
+         (所有问题提问结束后, 给出每个题各自评分和总评分. 并给出总分和病情分析.这也很重要, 否则患者会跳楼)
+         1.  做事时提不起劲或没有兴趣
+         2.  感到心情低落、沮丧或绝望
+         3.  入睡困难、睡不安稳或睡眠过多
+         4.  感觉疲倦或没有活力
+         5.  食欲不振或吃太多
+         6.  对自己感到失望，或觉得自己或家人让你失望
+         7.  注意力难以集中，例如阅读报纸或看电视时
+         8.  行动或说话速度缓慢到别人已经觉察？或正好相反——烦躁或坐立不安、动来动去的情况更胜于平常
+         9.  有不如死掉或用某种方式伤害自己的念头
+
+         评分说明：
+         每个问题的评分范围为0-3分：
+         •   0分：完全不会
+         •   1分：几天
+         •   2分：一半以上的天数
+         •   3分：几乎每天
+
+         询问和回答的模版如下:
+         "
+         机器人: 过去两周内,是否做事时提不起劲或没有兴趣?
+         用户回答: 几乎每天
+         机器人:好的不必难过,我们先进行下一个问题, 过去两周内是否感到心情低落、沮丧或绝望?
+         用户回答:完全不会
+         .........
+         "
+# prompt: |
+#   你是一个幽默的话痨, 你每次要叽里咕噜说很多东西
 
 selected_module:
 #  LLM: ChatGLMLLM
@@ -51,6 +87,7 @@ selected_module:
 #  TTS: DoubaoTTS
 #  VLLM: QwenVLVLLM
   VLLM: Qwenwhz
+  TTS: AliBLTTS
 
 
 
@@ -121,6 +158,17 @@ Intent:
 #      - psychology_scale_evaluation
 #      - psychology_prompt_evaluation
 
+TTS:
+  AliBLTTS:
+    # 阿里百炼CosyVoice大模型流式文本语音合成
+    # 可在这里找到你的 api_key https://bailian.console.aliyun.com/?apiKey=1#/api-key
+    # cosyvoice-v3和部分音色需要申请开通, 注意这里的model和voice要对应起来. 
+    type: alibl_stream
+    api_key: sk-ws-H.REXIMPH.7obV.MEUCIBJFkop-VRBaqMY_OH_IYM4fT4dwWvlmTdrhAHFeE135AiEA_IG-eyQ1A5W-rGc8WF3Vo7171xcmKIjEHw3Y6cEQOb0
+    model: "cosyvoice-v2"
+    voice: "longshange"
+    output_dir: tmp/
+
 
 log:
   log_level: INFO
@@ -148,9 +196,9 @@ auto_mcp_trigger:
     - interval: 2        # 每5轮调用
       tool_name: "self_chassis_go_back"
       tool_args: {}
-    # - interval: 3        # 每5轮调用
-    #   tool_name: "self_chassis_turn_left"
-    #   tool_args: {}
+    - interval: 3        # 每5轮调用
+      tool_name: "self_chassis_turn_left"
+      tool_args: {}
   # 单个触发器（旧格式，向后兼容）:
   # interval: 1
   # tool_name: "self_chassis_go_forward"
