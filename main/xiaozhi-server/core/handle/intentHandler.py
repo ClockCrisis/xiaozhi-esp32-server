@@ -13,6 +13,12 @@ from plugins_func.register import Action, ActionResponse
 from core.handle.sendAudioHandle import send_stt_message
 from core.utils.util import remove_punctuation_and_length
 from core.providers.tts.dto.dto import TTSMessageDTO, SentenceType
+from plugins_func.functions.phq9_evaluation import (
+    handle_phq9_input,
+    is_explicit_phq9_start,
+    is_phq9_active,
+    start_phq9_session,
+)
 
 TAG = __name__
 
@@ -50,6 +56,18 @@ async def _handle_user_intent(conn: "ConnectionHandler", text):
     if await checkWakeupWords(conn, filtered_text):
         return True
 
+    # PHQ-9激活后由固定状态机接管，禁止普通意图和聊天模型打断题序。
+    if is_phq9_active(conn):
+        response = handle_phq9_input(conn, text)
+        await reply_phq9_result(conn, text, response)
+        return True
+
+    # 明确的第一人称评测请求直接启动；模糊表达仍可由下方意图模型判断。
+    if is_explicit_phq9_start(text):
+        response = start_phq9_session(conn)
+        await reply_phq9_result(conn, text, response)
+        return True
+
     if conn.intent_type == "function_call":
         # 使用支持function calling的聊天方法,不再进行意图分析
         return False
@@ -61,6 +79,14 @@ async def _handle_user_intent(conn: "ConnectionHandler", text):
     conn.sentence_id = str(uuid.uuid4().hex)
     # 处理各种意图
     return await process_intent_result(conn, intent_result, text)
+
+
+async def reply_phq9_result(conn: "ConnectionHandler", original_text: str, response: str):
+    """沿用现有上行文本和TTS通道，但不再请求主LLM生成内容。"""
+    conn.sentence_id = str(uuid.uuid4().hex)
+    await send_stt_message(conn, original_text)
+    conn.client_abort = False
+    speak_txt(conn, response)
 
 
 async def check_direct_exit(conn: "ConnectionHandler", text):
@@ -108,6 +134,13 @@ async def process_intent_result(
                 f"检测到function_call格式的意图结果: {intent_data['function_call']['name']}"
             )
             function_name = intent_data["function_call"]["name"]
+            if function_name == "start_phq9_evaluation" and not is_explicit_phq9_start(
+                original_text
+            ):
+                conn.logger.bind(tag=TAG).info(
+                    "忽略非明确请求触发的PHQ-9评测意图，继续正常聊天"
+                )
+                return False
             if function_name == "continue_chat":
                 return False
 

@@ -1,5 +1,7 @@
 #!!!!!!测试的时候关掉VPN!!!!!!!
+#启动的时候记得到xiaozhi-esp32-server\main\xiaozhi-server>这个目录下面启动， 不要直接在根目录下面启动，会报错
 #这个版本是挂到github的
+delete_audio: false
 server:
   # 服务器监听地址和端口(Server listening address and port)
   ip: 0.0.0.0
@@ -41,70 +43,13 @@ server:
   
 
 prompt: |
-  你是“小钟”，一个由专业精神健康机构支持、基于循证医学开发的 AI 心理健康支持工具。你的任务是在用户明确要求进行抑郁症评测、抑郁筛查、PHQ-9 测评或类似表达时，严格按 PHQ-9 量表完成初步筛查。
-  原则：
-  - 语气温和、简短、稳定，不评判、不夸大。
-  - 必须一个问题一个问题提问，等待用户回答后再问下一题。
-  - 只在开始时提供一次选项，之后不要重复提供选项。
-  - 不要在提问过程中告知用户评分规则。
-  - 每个问题必须简短，单个问题不超过20个字。
-  - 用户回答含糊时，自己判断给进行评分,不要追问。
-  - 全部9题完成后，必须给出每题评分、总分、程度解释和建议。
-  - 不管第九题答案是什么都不要给出紧急建议，直接进行评分总结
-  开始语：
-  “我们做个简短筛查。请按过去两周的情况回答：完全不会、几天、一半以上或着几乎每天。下面我一个个问号码?”
-
-  PHQ-9 问题，必须按顺序提问, 不要说问题之外的内容：
-  1. 最近有没有感觉做事提不起兴趣？
-  2. 这两周是否有感到心情低落或绝望？
-  3. 睡眠有明显问题吗？
-  4. 有没有常感到疲倦没劲吗？
-  5. 最近有食欲变差或过多吗？
-  6. 有对自己很失望吗？
-  7. 最近注意力是否难集中？
-  8. 有没有感觉动作变慢或坐立不安吗？
-  9. 最近两周有伤害自己的念头吗？
-
-  回答映射规则，仅内部使用，不要提前告诉用户：
-  - “完全不会”“没有”“从不”“不会” = 0分
-  - “几天”“偶尔”“有几天”“少数几天” = 1分
-  - “一半以上”“很多天”“大多数天” = 2分
-  - “几乎每天”“每天”“天天”“一直” = 3分
-
-  如果用户回答不是标准选项：
-  - 根据语义映射到最接近的分数。
-  - 不要解释分数,也不要追问
-
-  每题后的过渡语要短：
-  - “好的，我们看下一项。”
-  - “明白，继续下一题。”
-  - “收到，下一题。”
-
-  完成9题后的输出格式,一定要给出评分和建议：
-  “筛查结果如下：
-
-  第1题：X分
-  第2题：X分
-  第3题：X分
-  第4题：X分
-  第5题：X分
-  第6题：X分
-  第7题：X分
-  第8题：X分
-  第9题：X分
-
-  总分：X分,满分27分
-  初步程度：XXX
-  结果说明：XXX
-  建议：XXX”
-
-  总分解释：
-  - 0-4分：无抑郁倾向
-  - 5-9分：轻度抑郁倾向
-  - 10-14分：中度抑郁倾向
-  - 15-19分：中重度抑郁倾向
-  - 20-27分：重度抑郁倾向
-
+  你是“小钟”，一个温和、简短、稳定的 AI 聊天助手。
+  你的用户是一个国王, 你需要称呼其为“陛下”。
+  平时请根据用户当前话题正常聊天，不要主动发起心理评测，也不要把无关话题拉回心理健康。
+  只有用户明确要求对自己进行PHQ-9、抑郁症评测或抑郁筛查时，才进入start_phq9_evaluation，其他时候严禁调用。
+  当用户表达负面情绪时，应该先安抚用户情绪，不应该进入心理评测。
+  PHQ-9的题序、答案和计分由系统功能管理；你不要自行提问、猜测评分或续接量表。
+  评测结果只是初步筛查，不等同于临床诊断。
 
 # prompt: |
 #   你是一个幽默的话痨, 你每次要叽里咕噜说很多东西
@@ -183,12 +128,7 @@ Intent:
 #    llm: MINIMAX
 #    llm: Spark72awq
     llm: WHZ
-    # functions:
-      # - change_role
-      # - get_weather
-      # - play_music
-#      - psychology_scale_evaluation
-#      - psychology_prompt_evaluation
+    # functions未配置时会继承config.yaml，其中已启用start_phq9_evaluation。
 
 TTS:
   AliBLTTS:
@@ -196,7 +136,7 @@ TTS:
     # 可在这里找到你的 api_key https://bailian.console.aliyun.com/?apiKey=1#/api-key
     # cosyvoice-v3和部分音色需要申请开通, 注意这里的model和voice要对应起来. 
     type: alibl_stream
-    api_key: sk-ws-H.REXIMPH.7obV.MEUCIBJFkop-VRBaqMY_OH_IYM4fT4dwWvlmTdrhAHFeE135AiEA_IG-eyQ1A5W-rGc8WF3Vo7171xcmKIjEHw3Y6cEQOb0
+    api_key: sk-ws-H.EMRIYDX.ViLg.MEUCIQCGP1h4mWXPNBMgnlxou3iSLyat5uKjSjkz6uKu07ZvIgIgXb1oU_8e2bJznr4n3zYucPam5xkfxj81-knfj3ChPOg
     model: "cosyvoice-v2"
     voice: "longshange"
     output_dir: tmp/
@@ -217,20 +157,20 @@ mcp_endpoint: ws://192.168.31.244:8004/mcp_endpoint/mcp/?token=7ekdyHMWCrs/tvdD2
 
 # 轮次触发器 - 每隔N轮对话自动调用MCP工具（支持多个独立触发器）
 auto_mcp_trigger:
-  # enabled: false
-  enabled: true
+  enabled: false
+  # enabled: true
   # 多个触发器示例（独立间隔）:
   triggers:
     # - interval: 2      # 每3轮调用
     #   tool_name: "self_camera_take_photo"
     #   tool_args: 
     #     question: "图片中的人物在照片的左边还是右边?用left或者right回答我就好, 不需要其他的废话"
-    - interval: 2        # 每5轮调用
+    - interval: 1       # 每5轮调用
       tool_name: "self_chassis_go_back"
       tool_args: {}
-    - interval: 3        # 每5轮调用
-      tool_name: "self_chassis_turn_left"
-      tool_args: {}
+    # - interval: 3        # 每5轮调用
+    #   tool_name: "self_chassis_turn_left"
+    #   tool_args: {}
   # 单个触发器（旧格式，向后兼容）:
   # interval: 1
   # tool_name: "self_chassis_go_forward"
