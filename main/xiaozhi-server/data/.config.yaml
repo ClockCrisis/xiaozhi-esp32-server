@@ -128,7 +128,10 @@ Intent:
 #    llm: MINIMAX
 #    llm: Spark72awq
     llm: WHZ
-    # functions未配置时会继承config.yaml，其中已启用start_phq9_evaluation。
+    functions:
+      - play_music
+      - start_phq9_evaluation
+      - detect_voice_depression_tendency
 
 TTS:
   AliBLTTS:
