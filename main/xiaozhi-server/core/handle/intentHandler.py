@@ -13,6 +13,12 @@ from plugins_func.register import Action, ActionResponse
 from core.handle.sendAudioHandle import send_stt_message
 from core.utils.util import remove_punctuation_and_length
 from core.providers.tts.dto.dto import TTSMessageDTO, SentenceType
+from plugins_func.functions.brief_phq9_evaluation import (
+    handle_brief_phq9_input,
+    is_brief_phq9_active,
+    is_explicit_brief_phq9_start,
+    start_brief_phq9_session,
+)
 from plugins_func.functions.phq9_evaluation import (
     handle_phq9_input,
     is_explicit_phq9_start,
@@ -56,13 +62,24 @@ async def _handle_user_intent(conn: "ConnectionHandler", text):
     if await checkWakeupWords(conn, filtered_text):
         return True
 
+    # 简短版使用独立状态机，并优先于通用PHQ-9启动规则判断。
+    if is_brief_phq9_active(conn):
+        response = handle_brief_phq9_input(conn, text)
+        await reply_phq9_result(conn, text, response)
+        return True
+
     # PHQ-9激活后由固定状态机接管，禁止普通意图和聊天模型打断题序。
     if is_phq9_active(conn):
         response = handle_phq9_input(conn, text)
         await reply_phq9_result(conn, text, response)
         return True
 
-    # 明确的第一人称评测请求直接启动；模糊表达仍可由下方意图模型判断。
+    if is_explicit_brief_phq9_start(text):
+        response = start_brief_phq9_session(conn)
+        await reply_phq9_result(conn, text, response)
+        return True
+
+    # 明确的第一人称完整评测请求直接启动；模糊表达仍可由下方意图模型判断。
     if is_explicit_phq9_start(text):
         response = start_phq9_session(conn)
         await reply_phq9_result(conn, text, response)
@@ -134,6 +151,14 @@ async def process_intent_result(
                 f"检测到function_call格式的意图结果: {intent_data['function_call']['name']}"
             )
             function_name = intent_data["function_call"]["name"]
+            if (
+                function_name == "start_brief_phq9_evaluation"
+                and not is_explicit_brief_phq9_start(original_text)
+            ):
+                conn.logger.bind(tag=TAG).info(
+                    "忽略非明确请求触发的简短PHQ-9评测意图，继续正常聊天"
+                )
+                return False
             if function_name == "start_phq9_evaluation" and not is_explicit_phq9_start(
                 original_text
             ):

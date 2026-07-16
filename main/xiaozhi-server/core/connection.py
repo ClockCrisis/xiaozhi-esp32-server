@@ -43,6 +43,7 @@ from core.utils.prompt_manager import PromptManager
 from core.utils.voiceprint_provider import VoiceprintProvider
 from core.utils.util import get_system_error_response
 from core.utils import textUtils
+from core.utils.temp_audio_cleanup import cleanup_temp_wav_files
 
 
 TAG = __name__
@@ -1269,6 +1270,22 @@ class ConnectionHandler:
             # 确保停止事件被设置
             if self.stop_event:
                 self.stop_event.set()
+
+            # 每次连接断开后，清理服务器 tmp 目录中暂存的 WAV 语音文件
+            try:
+                deleted_files, failed_files = cleanup_temp_wav_files()
+                if deleted_files:
+                    self.logger.bind(tag=TAG).info(
+                        f"连接断开，已清理临时WAV文件: {len(deleted_files)}个"
+                    )
+                for file_path, cleanup_error in failed_files:
+                    self.logger.bind(tag=TAG).warning(
+                        f"清理临时WAV文件失败: {file_path}, 错误: {cleanup_error}"
+                    )
+            except Exception as cleanup_error:
+                self.logger.bind(tag=TAG).warning(
+                    f"清理临时WAV文件时出现异常: {cleanup_error}"
+                )
 
     def clear_queues(self):
         """清空所有任务队列"""

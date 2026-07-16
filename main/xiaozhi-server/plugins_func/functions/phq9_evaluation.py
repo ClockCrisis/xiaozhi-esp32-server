@@ -87,6 +87,10 @@ def _current_question(state: dict) -> str:
 
 def start_phq9_session(conn: "ConnectionHandler") -> str:
     """创建连接级会话；题序与答案不再依赖大模型上下文。"""
+    brief_state = getattr(conn, "_brief_phq9_session", None)
+    if isinstance(brief_state, dict) and brief_state.get("active") is True:
+        return "当前正在进行简短PHQ-9评测，请先说“取消评测”，再开始完整评测。"
+
     setattr(
         conn,
         _SESSION_ATTR,
