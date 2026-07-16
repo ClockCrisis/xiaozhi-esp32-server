@@ -75,9 +75,9 @@ class TTSProvider(TTSProviderBase):
             current_time = time.time()
             if self.ws and current_time - self.last_active_time < 60:
                 # 一分钟内才可以复用链接进行连续对话
-                logger.bind(tag=TAG).info(f"使用已有链接...")
+                logger.bind(tag=TAG).debug(f"使用已有链接...")
                 return self.ws
-            logger.bind(tag=TAG).info("开始建立新连接...")
+            logger.bind(tag=TAG).debug("开始建立新连接...")
 
             self.ws = await websockets.connect(
                 self.ws_url,
@@ -87,11 +87,11 @@ class TTSProvider(TTSProviderBase):
                 close_timeout=10,
             )
 
-            logger.bind(tag=TAG).info("WebSocket连接建立成功")
+            logger.bind(tag=TAG).debug("WebSocket连接建立成功")
             self.last_active_time = current_time
             return self.ws
         except Exception as e:
-            logger.bind(tag=TAG).error(f"建立连接失败: {str(e)}")
+            logger.bind(tag=TAG).debug(f"建立连接失败: {str(e)}")
             self.ws = None
             self.last_active_time = None
             raise
@@ -110,10 +110,10 @@ class TTSProvider(TTSProviderBase):
 
                 if self.conn.client_abort:
                     try:
-                        logger.bind(tag=TAG).info("收到打断信息，终止TTS文本处理线程")
+                        logger.bind(tag=TAG).debug("收到打断信息，终止TTS文本处理线程")
                         continue
                     except Exception as e:
-                        logger.bind(tag=TAG).error(f"取消TTS会话失败: {str(e)}")
+                        logger.bind(tag=TAG).debug(f"取消TTS会话失败: {str(e)}")
                         continue
 
                 if message.sentence_type == SentenceType.FIRST:
@@ -121,18 +121,18 @@ class TTSProvider(TTSProviderBase):
                     try:
                         if not getattr(self.conn, "sentence_id", None): 
                             self.conn.sentence_id = uuid.uuid4().hex
-                            logger.bind(tag=TAG).info(f"自动生成新的 会话ID: {self.conn.sentence_id}")
+                            logger.bind(tag=TAG).debug(f"自动生成新的 会话ID: {self.conn.sentence_id}")
 
-                        logger.bind(tag=TAG).info("开始启动TTS会话...")
+                        logger.bind(tag=TAG).debug("开始启动TTS会话...")
                         future = asyncio.run_coroutine_threadsafe(
                             self.start_session(self.conn.sentence_id),
                             loop=self.conn.loop,
                         )
                         future.result()
                         self.before_stop_play_files.clear()
-                        logger.bind(tag=TAG).info("TTS会话启动成功")
+                        logger.bind(tag=TAG).debug("TTS会话启动成功")
                     except Exception as e:
-                        logger.bind(tag=TAG).error(f"启动TTS会话失败: {str(e)}")
+                        logger.bind(tag=TAG).debug(f"启动TTS会话失败: {str(e)}")
                         continue
 
                 elif ContentType.TEXT == message.content_type:
@@ -152,11 +152,11 @@ class TTSProvider(TTSProviderBase):
                             future.result()
                             logger.bind(tag=TAG).debug("TTS文本发送成功")
                         except Exception as e:
-                            logger.bind(tag=TAG).error(f"发送TTS文本失败: {str(e)}")
+                            logger.bind(tag=TAG).debug(f"发送TTS文本失败: {str(e)}")
                             continue
 
                 elif ContentType.FILE == message.content_type:
-                    logger.bind(tag=TAG).info(
+                    logger.bind(tag=TAG).debug(
                         f"添加音频文件到待播放列表: {message.content_file}"
                     )
                     if message.content_file and os.path.exists(message.content_file):
@@ -165,20 +165,20 @@ class TTSProvider(TTSProviderBase):
 
                 if message.sentence_type == SentenceType.LAST:
                     try:
-                        logger.bind(tag=TAG).info("开始结束TTS会话...")
+                        logger.bind(tag=TAG).debug("开始结束TTS会话...")
                         future = asyncio.run_coroutine_threadsafe(
                             self.finish_session(self.conn.sentence_id),
                             loop=self.conn.loop,
                         )
                         future.result()
                     except Exception as e:
-                        logger.bind(tag=TAG).error(f"结束TTS会话失败: {str(e)}")
+                        logger.bind(tag=TAG).debug(f"结束TTS会话失败: {str(e)}")
                         continue
 
             except queue.Empty:
                 continue
             except Exception as e:
-                logger.bind(tag=TAG).error(
+                logger.bind(tag=TAG).debug(
                     f"处理TTS文本失败: {str(e)}, 类型: {type(e).__name__}, 堆栈: {traceback.format_exc()}"
                 )
                 continue
@@ -187,7 +187,7 @@ class TTSProvider(TTSProviderBase):
         """发送文本到TTS服务进行合成"""
         try:
             if self.ws is None:
-                logger.bind(tag=TAG).warning("WebSocket连接不存在，终止发送文本")
+                logger.bind(tag=TAG).debug("WebSocket连接不存在，终止发送文本")
                 return
 
             # 过滤Markdown
@@ -209,7 +209,7 @@ class TTSProvider(TTSProviderBase):
                 logger.bind(tag=TAG).debug(f"已发送文本: {filtered_text}")
             return
         except Exception as e:
-            logger.bind(tag=TAG).error(f"发送TTS文本失败: {str(e)}")
+            logger.bind(tag=TAG).debug(f"发送TTS文本失败: {str(e)}")
             if self.ws:
                 try:
                     await self.ws.close()
@@ -220,7 +220,7 @@ class TTSProvider(TTSProviderBase):
 
     async def start_session(self, session_id):
         """启动TTS会话"""
-        logger.bind(tag=TAG).info(f"开始会话～～{session_id}")
+        logger.bind(tag=TAG).debug(f"开始会话～～{session_id}")
         try:
             # 检查并清理上一个会话的监听任务
             if (
@@ -228,7 +228,7 @@ class TTSProvider(TTSProviderBase):
                 and isinstance(self._monitor_task, Task)
                 and not self._monitor_task.done()
             ):
-                logger.bind(tag=TAG).info("检测到未完成的上个会话，关闭监听任务...")
+                logger.bind(tag=TAG).debug("检测到未完成的上个会话，关闭监听任务...")
                 await self.close()
 
             # 确保连接可用
@@ -265,16 +265,16 @@ class TTSProvider(TTSProviderBase):
 
             await self.ws.send(json.dumps(run_task_message))
             self.last_active_time = time.time()
-            logger.bind(tag=TAG).info("会话启动请求已发送")
+            logger.bind(tag=TAG).debug("会话启动请求已发送")
         except Exception as e:
-            logger.bind(tag=TAG).error(f"启动会话失败: {str(e)}")
+            logger.bind(tag=TAG).debug(f"启动会话失败: {str(e)}")
             self._finish_tts_session_summary("start_error")
             await self.close()
             raise
 
     async def finish_session(self, session_id):
         """结束TTS会话"""
-        logger.bind(tag=TAG).info(f"关闭会话～～{session_id}")
+        logger.bind(tag=TAG).debug(f"关闭会话～～{session_id}")
         try:
             if self.ws and session_id:
                 # 发送finish-task消息
@@ -291,20 +291,20 @@ class TTSProvider(TTSProviderBase):
 
                 await self.ws.send(json.dumps(finish_task_message))
                 self.last_active_time = time.time()
-                logger.bind(tag=TAG).info("会话结束请求已发送")
+                logger.bind(tag=TAG).debug("会话结束请求已发送")
                 # 等待监听任务完成
                 if self._monitor_task:
                     try:
                         await self._monitor_task
                     except Exception as e:
-                        logger.bind(tag=TAG).error(
+                        logger.bind(tag=TAG).debug(
                             f"等待监听任务完成时发生错误: {str(e)}"
                         )
                     finally:
                         self._monitor_task = None
 
         except Exception as e:
-            logger.bind(tag=TAG).error(f"关闭会话失败: {str(e)}")
+            logger.bind(tag=TAG).debug(f"关闭会话失败: {str(e)}")
             self._finish_tts_session_summary("finish_error")
             await self.close()
             raise
@@ -320,7 +320,7 @@ class TTSProvider(TTSProviderBase):
             except asyncio.CancelledError:
                 pass
             except Exception as e:
-                logger.bind(tag=TAG).warning(f"关闭时取消监听任务错误: {e}")
+                logger.bind(tag=TAG).debug(f"关闭时取消监听任务错误: {e}")
             self._monitor_task = None
 
         # 关闭WebSocket连接
@@ -344,7 +344,7 @@ class TTSProvider(TTSProviderBase):
 
                     # 检查客户端是否中止
                     if self.conn.client_abort:
-                        logger.bind(tag=TAG).info("收到打断信息，终止监听TTS响应")
+                        logger.bind(tag=TAG).debug("收到打断信息，终止监听TTS响应")
                         break
 
                     if isinstance(msg, str):  # JSON控制消息
@@ -358,7 +358,7 @@ class TTSProvider(TTSProviderBase):
                             elif event == "result-generated":
                                 # 发送缓存的数据
                                 if self.conn.tts_MessageText:
-                                    logger.bind(tag=TAG).info(
+                                    logger.bind(tag=TAG).debug(
                                         f"句子语音生成成功： {self.conn.tts_MessageText}"
                                     )
                                     self.tts_audio_queue.put(
@@ -375,24 +375,24 @@ class TTSProvider(TTSProviderBase):
                             elif event == "task-failed":
                                 error_code = data["header"].get("error_code", "unknown")
                                 error_message = data["header"].get("error_message", "未知错误")
-                                logger.bind(tag=TAG).error(
+                                logger.bind(tag=TAG).debug(
                                     f"TTS任务失败: {error_code} - {error_message}"
                                 )
                                 summary_status = "failed"
                                 self._finish_tts_session_summary(summary_status)
                                 break
                         except json.JSONDecodeError:
-                            logger.bind(tag=TAG).warning("收到无效的JSON消息")
+                            logger.bind(tag=TAG).debug("收到无效的JSON消息")
                     elif isinstance(msg, (bytes, bytearray)):
                         self.opus_encoder.encode_pcm_to_opus_stream(
                             msg, False, callback=self.handle_opus
                         )
                 except websockets.ConnectionClosed:
-                    logger.bind(tag=TAG).warning("WebSocket连接已关闭")
+                    logger.bind(tag=TAG).debug("WebSocket连接已关闭")
                     summary_status = "closed"
                     break
                 except Exception as e:
-                    logger.bind(tag=TAG).error(
+                    logger.bind(tag=TAG).debug(
                         f"处理TTS响应时出错: {e}\n{traceback.format_exc()}"
                     )
                     summary_status = "error"
@@ -557,5 +557,5 @@ class TTSProvider(TTSProviderBase):
             return audio_data
 
         except Exception as e:
-            logger.bind(tag=TAG).error(f"生成音频数据失败: {str(e)}")
+            logger.bind(tag=TAG).debug(f"生成音频数据失败: {str(e)}")
             return []
