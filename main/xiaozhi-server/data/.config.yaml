@@ -1,4 +1,4 @@
-#!!!!!!测试的时候关掉VPN!!!!!!!
+#!!!!!!测试的时候关掉VPN!!!!!!!！
 #启动的时候记得到xiaozhi-esp32-server\main\xiaozhi-server>这个目录下面启动， 不要直接在根目录下面启动，会报错
 #这个版本是挂到github的
 delete_audio: false
